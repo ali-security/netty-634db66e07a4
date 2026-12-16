@@ -16,8 +16,11 @@
 package io.netty.handler.codec.http.multipart;
 
 import io.netty.handler.codec.http.HttpConstants;
+import org.assertj.core.api.ThrowableAssert;
 import org.junit.Assert;
 import org.junit.Test;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class MemoryFileUploadTest {
 
@@ -52,5 +55,77 @@ public class MemoryFileUploadTest {
         } catch (IllegalArgumentException e) {
             Assert.assertTrue(e.getMessage(), e.getMessage().contains("Illegal filename character"));
         }
+    }
+
+    @Test
+    public void contentTypeCannotContainIllegalCharacters() {
+        for (byte illegal : new byte[] {
+            0x00,
+            HttpConstants.CR,
+            HttpConstants.LF,
+            0x19,
+            HttpConstants.DEL}) {
+            assertIllegalContentType(((char) illegal) + "text/plain");
+            assertIllegalContentType("text/plain" + ((char) illegal) + " charset=\"us-ascii\"");
+            assertIllegalContentType("text/plain" + ((char) illegal));
+        }
+    }
+
+    @Test
+    public void contentTypeCannotStartWithSpaceOrTabCharacter() {
+        assertIllegalContentType(" text/plain");
+        assertIllegalContentType("\ttext/plain");
+    }
+
+    private static void assertIllegalContentType(final String contentType) {
+        assertThatThrownBy(new ThrowableAssert.ThrowingCallable() {
+            @Override
+            public void call() throws Throwable {
+                new MemoryFileUpload("f", "f.txt", contentType, null, null, 0);
+            }
+        })
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Illegal Content-Type character");
+    }
+
+    @Test
+    public void contentTypeCannotHaveMalformedGrammar() {
+        for (String contentType : new String[] {
+            "",
+            "text",
+            "text;plain",
+            "text;plain/octet-stream",
+            "text; charset=\"utf/8\"; charset=us-ascii",
+            "text/",
+            "text/;",
+            "/plain",
+        }) {
+            assertMalformedContentType(contentType);
+        }
+    }
+
+    private static void assertMalformedContentType(final String contentType) {
+        assertThatThrownBy(new ThrowableAssert.ThrowingCallable() {
+            @Override
+            public void call() throws Throwable {
+                new MemoryFileUpload("f", "f.txt", contentType, null, null, 0);
+            }
+        })
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Malformed content type value");
+    }
+
+    @Test
+    public void contentTypeAllowsWhitespaceQuotesAndObsText() {
+        assertValidContentType("text/plain; charset=\"us-ascii\"");
+        assertValidContentType("text/plain;\tcharset=us-ascii");
+        assertValidContentType("text/plain; name=\"\u00e9\"");
+        assertValidContentType("t/p;");
+        assertValidContentType("t/p; ");
+        assertValidContentType("t/p");
+    }
+
+    private static void assertValidContentType(String contentType) {
+        Assert.assertEquals(contentType, new MemoryFileUpload("f", "f.txt", contentType, null, null, 0).getContentType());
     }
 }
