@@ -30,8 +30,6 @@ import io.netty.util.CharsetUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -100,10 +98,16 @@ class HttpPostStandardRequestDecoderDiskTest {
         factory.assertAllReleased();
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = { DECODE_CHUNK_SIZE - 3, DECODE_CHUNK_SIZE - 2, DECODE_CHUNK_SIZE - 1, DECODE_CHUNK_SIZE,
-            DECODE_CHUNK_SIZE + 1 })
-    void escapeAtDecodeChunkBoundary(int prefixLength) throws IOException {
+    @Test
+    void escapeAtDecodeChunkBoundary() throws IOException {
+        // junit-jupiter-params is not on this module's test classpath, so iterate over the values directly.
+        for (int prefixLength : new int[] { DECODE_CHUNK_SIZE - 3, DECODE_CHUNK_SIZE - 2, DECODE_CHUNK_SIZE - 1,
+                DECODE_CHUNK_SIZE, DECODE_CHUNK_SIZE + 1 }) {
+            assertEscapeAtDecodeChunkBoundary(prefixLength);
+        }
+    }
+
+    private void assertEscapeAtDecodeChunkBoundary(int prefixLength) throws IOException {
         byte[] prefix = new byte[prefixLength];
         Arrays.fill(prefix, (byte) 'x');
         byte[] body = concat(ascii("a="), prefix, ascii("%41%4a+%2B"));
@@ -481,11 +485,26 @@ class HttpPostStandardRequestDecoderDiskTest {
     /**
      * Destroy a decoder that uses an in-memory factory. If decoding failed part way through a value, the partial
      * attribute is not registered with such a factory and is not released by
-     * {@link InterfaceHttpPostRequestDecoder#destroy()}, so release it here.
+     * {@link InterfaceHttpPostRequestDecoder#destroy()}, so release it here. The completed in-memory values are not
+     * registered with such a factory either, and {@link InterfaceHttpPostRequestDecoder#destroy()} does not release
+     * them in this version, so release those here as well.
      */
     private static void destroyInMemoryDecoder(HttpPostStandardRequestDecoder decoder) {
         InterfaceHttpData partial = decoder.currentPartialHttpData();
+        List<InterfaceHttpData> completed = new ArrayList<InterfaceHttpData>();
+        try {
+            while (decoder.hasNext()) {
+                completed.add(decoder.next());
+            }
+        } catch (HttpPostRequestDecoder.EndOfDataDecoderException ignore) {
+            // all values were already pulled
+        }
         decoder.destroy();
+        for (InterfaceHttpData data : completed) {
+            if (data.refCnt() > 0) {
+                data.release();
+            }
+        }
         if (partial != null && partial.refCnt() > 0) {
             partial.release();
         }
